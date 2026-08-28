@@ -3116,8 +3116,14 @@ def _deliver_result(job: dict, content: str, adapters=None, loop=None) -> Option
     if wrap_response:
         task_name = job.get("name", job["id"])
         job_id = job.get("id", "")
+        # Subject line stands alone on line 1, then a blank line, then the
+        # rest of the wrapper — this lets email delivery's subject-sniffing
+        # (_extract_subject_and_body in plugins/platforms/email/adapter.py)
+        # lift "Cronjob Response: <task name>" into the real SMTP Subject
+        # header instead of every notification email showing the same
+        # generic "Hermes Agent" subject.
         delivery_content = (
-            f"Cronjob Response: {task_name}\n"
+            f"Cronjob Response: {task_name}\n\n"
             f"(job_id: {job_id})\n"
             f"-------------\n\n"
             f"{content}\n\n"

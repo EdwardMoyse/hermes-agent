@@ -1170,9 +1170,17 @@ class EmailAdapter(BasePlatformAdapter):
 
         # Thread context for reply
         ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Hermes Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
+        if ctx.get("subject"):
+            # A genuine reply to an inbound email — keep threading semantics.
+            subject = ctx["subject"]
+            if not subject.startswith("Re:"):
+                subject = f"Re: {subject}"
+        else:
+            # No inbound thread (cron delivery, one-shot `hermes send`, etc.) —
+            # derive a real subject from the message text instead of the
+            # generic "Hermes Agent" that made every notification identical
+            # in an inbox list.
+            subject, body = _extract_subject_and_body(body)
         msg["Subject"] = subject
 
         # Threading headers
@@ -1284,9 +1292,12 @@ class EmailAdapter(BasePlatformAdapter):
         msg["To"] = to_addr
 
         ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Hermes Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
+        if ctx.get("subject"):
+            subject = ctx["subject"]
+            if not subject.startswith("Re:"):
+                subject = f"Re: {subject}"
+        else:
+            subject, body = _extract_subject_and_body(body)
         msg["Subject"] = subject
 
         original_msg_id = ctx.get("message_id")
@@ -1364,9 +1375,12 @@ class EmailAdapter(BasePlatformAdapter):
         msg["To"] = to_addr
 
         ctx = self._thread_context.get(to_addr, {})
-        subject = ctx.get("subject", "Hermes Agent")
-        if not subject.startswith("Re:"):
-            subject = f"Re: {subject}"
+        if ctx.get("subject"):
+            subject = ctx["subject"]
+            if not subject.startswith("Re:"):
+                subject = f"Re: {subject}"
+        else:
+            subject, body = _extract_subject_and_body(body)
         msg["Subject"] = subject
 
         original_msg_id = ctx.get("message_id")
@@ -1426,6 +1440,29 @@ class EmailAdapter(BasePlatformAdapter):
 # ──────────────────────────────────────────────────────────────────────────
 
 
+def _extract_subject_and_body(message: str, default_subject: str = "Hermes Agent"):
+    """Derive a meaningful email Subject header from a one-shot send's text.
+
+    Both cron delivery (``Cronjob Response: <task name>\\n(job_id: ...)\\n---\\n\\n...``)
+    and ``hermes send --subject "..." "body"`` (which prepends ``subject\\n\\nbody``)
+    put a short, single-line header on the first line followed by a blank
+    line. Lift that line into the real SMTP Subject header instead of
+    burying it in the body under a generic "Hermes Agent" subject — that
+    was the only visible header cron/notification emails ever showed,
+    making every notification indistinguishable in an inbox list. Falls
+    back to ``default_subject`` (and the untouched message as body) when
+    the first line doesn't look like a header (missing, multi-line, or
+    too long to be a subject).
+    """
+    if not message:
+        return default_subject, message
+    first_line, sep, rest = message.partition("\n\n")
+    first_line = first_line.strip()
+    if not sep or not first_line or "\n" in first_line or len(first_line) > 150:
+        return default_subject, message
+    return first_line, rest
+
+
 async def _standalone_send(
     pconfig,
     chat_id,
@@ -1455,10 +1492,11 @@ async def _standalone_send(
         return {"error": "Email not configured (EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST required)"}
 
     try:
-        msg = MIMEText(message, "plain", "utf-8")
+        subject, body = _extract_subject_and_body(message)
+        msg = MIMEText(body, "plain", "utf-8")
         msg["From"] = address
         msg["To"] = chat_id
-        msg["Subject"] = "Hermes Agent"
+        msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
 
         server = smtplib.SMTP(smtp_host, smtp_port)
