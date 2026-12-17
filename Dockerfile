@@ -472,5 +472,11 @@ VOLUME [ "/opt/data" ]
 # supervised PID-1 path and the non-PID-1 fallback path. Without the
 # wrapper-as-ENTRYPOINT, leading-dash args like `--version` would be
 # intercepted by /init's POSIX shell.
+# rclone for Dropbox (static binary from the official image). Kept at the end
+# so adding it doesn't invalidate the cached layers above. The config (with
+# the Dropbox token) lives on the data volume so it survives rebuilds.
+COPY --from=rclone/rclone:1.76.1 /usr/local/bin/rclone /usr/local/bin/rclone
+ENV RCLONE_CONFIG=/opt/data/.config/rclone/rclone.conf
+
 ENTRYPOINT [ "/opt/hermes/docker/entrypoint-dispatch.sh" ]
 CMD [ ]
